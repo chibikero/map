@@ -1,8 +1,8 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { WorldState, MapPoint, Empire, Biome, ToolType, MapConfig, WorldInfo } from './types';
-import { generateWorldLore, generateLocationLore } from './services/geminiService';
-import MapCanvas from './components/MapCanvas';
+import { WorldState, MapPoint, Empire, Biome, ToolType, MapConfig, WorldInfo } from './types.ts';
+import { generateWorldLore, generateLocationLore } from './services/geminiService.ts';
+import MapCanvas from './components/MapCanvas.tsx';
 
 const createNoise = (x: number, y: number, seed: number) => {
   const n = Math.sin(x * 12.9898 + y * 78.233 + seed) * 43758.5453;
@@ -52,15 +52,23 @@ const generatePoints = (config: MapConfig): MapPoint[][] => {
 const DEFAULT_EMPIRE_NAMES = ["アルカディア", "バハムート連合", "ゼフィリア", "ガイア公国", "ノーチラス", "イグニス", "ルミナス", "エリュシオン", "クロノス帝国", "アトランティス"];
 const EMPIRE_COLORS = ["#ef4444", "#3b82f6", "#10b981", "#f59e0b", "#8b5cf6", "#ec4899", "#06b6d4", "#f97316", "#84cc16", "#f43f5e"];
 
+const SPEED_OPTIONS = [
+  { label: '1x', interval: 200 },
+  { label: '2x', interval: 100 },
+  { label: '4x', interval: 50 },
+  { label: '8x', interval: 20 },
+];
+
 const App: React.FC = () => {
   const [config, setConfig] = useState<MapConfig>({ seed: Math.floor(Math.random() * 1000000), resolution: 60, islandMode: true, roughness: 0.5 });
+  const [currentSpeedIdx, setCurrentSpeedIdx] = useState(1);
   const [world, setWorld] = useState<WorldState>({
     points: generatePoints({ seed: 123, resolution: 60, islandMode: true, roughness: 0.5 }),
     empires: [],
     year: 1,
     history: [{ year: 1, event: "始まりの霧の中から世界が現れた。" }],
     isPaused: true,
-    simulationSpeed: 100,
+    simulationSpeed: SPEED_OPTIONS[1].interval,
     worldInfo: null
   });
 
@@ -73,7 +81,14 @@ const App: React.FC = () => {
   const [isGameOver, setIsGameOver] = useState(false);
   const [activeBattles, setActiveBattles] = useState<{x: number, y: number, life: number, attackerColor: string, defenderColor: string, attackerCapital?: {x: number, y: number}}[]>([]);
   
-  const [mobileMenu, setMobileMenu] = useState<'NONE' | 'EMPIRES' | 'HISTORY' | 'TOOLS'>('NONE');
+  const [mobileMenu, setMobileMenu] = useState<'NONE' | 'EMPIRES' | 'HISTORY' | 'TOOLS' | 'GITHUB'>('NONE');
+  const [copyStatus, setCopyStatus] = useState<string | null>(null);
+
+  const toggleSpeed = () => {
+    const nextIdx = (currentSpeedIdx + 1) % SPEED_OPTIONS.length;
+    setCurrentSpeedIdx(nextIdx);
+    setWorld(prev => ({ ...prev, simulationSpeed: SPEED_OPTIONS[nextIdx].interval }));
+  };
 
   const initWorld = useCallback(async () => {
     setIsGenerating(true);
@@ -81,16 +96,29 @@ const App: React.FC = () => {
     setActiveBattles([]);
     setMobileMenu('NONE');
     const newPoints = generatePoints(config);
-    const info = await generateWorldLore(`Seed:${config.seed}, Island:${config.islandMode}`);
-    setWorld(prev => ({
-      ...prev,
-      points: newPoints,
-      empires: [],
-      year: 1,
-      worldInfo: info,
-      history: [{ year: 1, event: `${info.worldName}の歴史が今、幕を開ける。` }]
-    }));
-    setIsGenerating(false);
+    try {
+      const info = await generateWorldLore(`Seed:${config.seed}, Island:${config.islandMode}`);
+      setWorld(prev => ({
+        ...prev,
+        points: newPoints,
+        empires: [],
+        year: 1,
+        worldInfo: info,
+        history: [{ year: 1, event: `${info.worldName}の歴史が今、幕を開ける。` }]
+      }));
+    } catch (e) {
+      console.error("Lore generation failed", e);
+      setWorld(prev => ({
+        ...prev,
+        points: newPoints,
+        empires: [],
+        year: 1,
+        worldInfo: { worldName: "名もなき大地", currentEraName: "混沌の紀", historySummary: "AIとの接続に失敗しましたが、世界は息づいています。", majorCities: [] },
+        history: [{ year: 1, event: `新しい世界が誕生した。` }]
+      }));
+    } finally {
+      setIsGenerating(false);
+    }
   }, [config]);
 
   useEffect(() => { initWorld(); }, [config.seed]);
@@ -99,14 +127,25 @@ const App: React.FC = () => {
     return [...world.empires].sort((a, b) => b.power - a.power);
   }, [world.empires]);
 
-  const exportWorld = () => {
-    const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(world));
-    const downloadAnchorNode = document.createElement('a');
-    downloadAnchorNode.setAttribute("href",     dataStr);
-    downloadAnchorNode.setAttribute("download", `chibikero_world_${world.year}.json`);
-    document.body.appendChild(downloadAnchorNode);
-    downloadAnchorNode.click();
-    downloadAnchorNode.remove();
+  const shareToGitHub = async () => {
+    const markdown = `# 🌍 ${world.worldInfo?.worldName || 'CHIBIKERO World'} - 第${world.year}紀 興亡録\n\n` +
+      `## 📜 世界の現状\n${world.worldInfo?.historySummary || '平和な大地に国家が誕生しました。'}\n\n` +
+      `## 🏰 勢力ランキング\n` +
+      rankedEmpires.map((e, i) => `${i + 1}. **${e.name}** (勢力値: ${Math.floor(e.power)}) ${e.isAlive ? '✅ 生存' : '💀 滅亡'}`).join('\n') +
+      `\n\n## 📖 直近の歴史\n` +
+      world.history.slice(0, 10).map(h => `- **${h.year}年**: ${h.event}`).join('\n') +
+      `\n\n--- \n*Generated by CHIBIKERO Fantasy Map*`;
+
+    try {
+      await navigator.clipboard.writeText(markdown);
+      setCopyStatus("GitHub用の記録をコピーしました！");
+      setTimeout(() => {
+        setCopyStatus(null);
+        window.open('https://gist.github.com/', '_blank');
+      }, 1500);
+    } catch (err) {
+      alert("コピーに失敗しました。");
+    }
   };
 
   const spawnEmpire = (x: number, y: number, nameInput: string) => {
@@ -130,6 +169,7 @@ const App: React.FC = () => {
     });
     setNamingCoords(null);
     setEmpireInputName("");
+    setActiveTool('INSPECT'); // 建国後は調査モードに戻す
   };
 
   useEffect(() => {
@@ -164,89 +204,28 @@ const App: React.FC = () => {
           newEvents.push(`${aliveEmpires[0].name}が世界のすべてを手に入れた。`);
         }
 
-        if (Math.random() > 0.998 && aliveEmpires.length > 2) {
-          const e1 = aliveEmpires[Math.floor(Math.random() * aliveEmpires.length)];
-          const e2 = aliveEmpires[Math.floor(Math.random() * aliveEmpires.length)];
-          
-          if (e1.id !== e2.id && e1.id !== topEmpireId && e2.id !== topEmpireId && !e1.alliedIds.includes(e2.id)) {
-            let areNeighbors = false;
-            for (let y = 0; y < nextPoints.length; y++) {
-              for (let x = 0; x < nextPoints[0].length; x++) {
-                if (nextPoints[y][x].empireId === e1.id) {
-                  const dirs = [[0, 1], [0, -1], [1, 0], [-1, 0]];
-                  for (const [dx, dy] of dirs) {
-                    const nx = x + dx, ny = y + dy;
-                    if (nx >= 0 && nx < nextPoints[0].length && ny >= 0 && ny < nextPoints.length) {
-                      if (nextPoints[ny][nx].empireId === e2.id) {
-                        areNeighbors = true;
-                        break;
-                      }
-                    }
-                  }
-                }
-                if (areNeighbors) break;
-              }
-              if (areNeighbors) break;
-            }
-
-            if (areNeighbors) {
-              const avgDiplomacy = (e1.diplomacy + e2.diplomacy) / 2;
-              const topEmp = nextEmpires.find(e => e.id === topEmpireId);
-              const powerGapToTop = (topEmp?.power || 0) / (e1.power + e2.power + 1);
-              const allianceChance = (avgDiplomacy / 200) * (powerGapToTop > 1.5 ? 2.0 : 0.6);
-              
-              if (avgDiplomacy > 45 && Math.random() < allianceChance) {
-                e1.alliedIds.push(e2.id);
-                e2.alliedIds.push(e1.id);
-                newEvents.push(`${e1.name}と${e2.name}は、${topEmp?.name}の脅威に対抗すべく同盟を結んだ。`);
-              }
-            }
-          }
-        }
-
         nextEmpires.forEach(emp => {
-          if (!emp.isAlive) return;
-          if (Math.random() > 0.9998) { 
-            const myPoints = [];
-            for(let y=0; y<nextPoints.length; y++) for(let x=0; x<nextPoints[0].length; x++) if(nextPoints[y][x].empireId === emp.id) myPoints.push({x,y});
-            if (myPoints.length > 20) {
-              const targetTile = myPoints[Math.floor(Math.random() * myPoints.length)];
-              if (targetTile.x !== emp.capital.x || targetTile.y !== emp.capital.y) {
-                nextPoints[targetTile.y][targetTile.x].empireId = null;
-              }
-            }
-          }
-
-          if (Math.random() > 0.3) return;
+          if (!emp.isAlive || Math.random() > 0.3) return;
           const myPoints = [];
           for(let y=0; y<nextPoints.length; y++) for(let x=0; x<nextPoints[0].length; x++) if(nextPoints[y][x].empireId === emp.id) myPoints.push({x,y});
-          
           if (myPoints.length > 0) {
             const src = myPoints[Math.floor(Math.random() * myPoints.length)];
-            const dirs = [[0,1],[0,-1],[1,0],[-1,0]];
-            const [dx, dy] = dirs[Math.floor(Math.random()*4)];
+            const [dx, dy] = [[0,1],[0,-1],[1,0],[-1,0]][Math.floor(Math.random()*4)];
             const tx = src.x + dx, ty = src.y + dy;
-
             if (tx >= 0 && tx < nextPoints[0].length && ty >= 0 && ty < nextPoints.length) {
               const target = nextPoints[ty][tx];
-              if (!target.empireId) {
-                target.empireId = emp.id;
-              } else if (target.empireId !== emp.id) {
-                if (emp.alliedIds.includes(target.empireId)) return;
+              if (!target.empireId) target.empireId = emp.id;
+              else if (target.empireId !== emp.id && !emp.alliedIds.includes(target.empireId)) {
                 const enemy = nextEmpires.find(e => e.id === target.empireId);
-                if (enemy) {
-                  const winChance = emp.power / (emp.power + enemy.power);
-                  if (Math.random() < winChance + 0.1) {
-                    newBattles.push({ x: tx, y: ty, life: 20, attackerColor: emp.color, defenderColor: enemy.color, attackerCapital: emp.capital });
-                    const isCapital = enemy.capital.x === tx && enemy.capital.y === ty;
-                    target.empireId = emp.id;
-                    if (isCapital) {
-                      const remaining = [];
-                      for(let ry=0; ry<nextPoints.length; ry++) for(let rx=0; rx<nextPoints[0].length; rx++) if(nextPoints[ry][rx].empireId === enemy.id) remaining.push({x: rx, y: ry});
-                      if (remaining.length > 0) {
-                        enemy.capital = remaining[Math.floor(Math.random() * remaining.length)];
-                        newEvents.push(`${emp.name}が${enemy.name}の都を占拠。`);
-                      }
+                if (enemy && Math.random() < (emp.power / (emp.power + enemy.power) + 0.1)) {
+                  newBattles.push({ x: tx, y: ty, life: 20, attackerColor: emp.color, defenderColor: enemy.color, attackerCapital: emp.capital });
+                  target.empireId = emp.id;
+                  if (enemy.capital.x === tx && enemy.capital.y === ty) {
+                    const remaining = [];
+                    for(let ry=0; ry<nextPoints.length; ry++) for(let rx=0; rx<nextPoints[0].length; rx++) if(nextPoints[ry][rx].empireId === enemy.id) remaining.push({x: rx, y: ry});
+                    if (remaining.length > 0) {
+                      enemy.capital = remaining[Math.floor(Math.random() * remaining.length)];
+                      newEvents.push(`${emp.name}が${enemy.name}の都を占拠。`);
                     }
                   }
                 }
@@ -264,218 +243,161 @@ const App: React.FC = () => {
     return () => clearInterval(timer);
   }, [world.isPaused, world.simulationSpeed, isGameOver]);
 
-  const toggleMobileMenu = (menu: 'EMPIRES' | 'HISTORY' | 'TOOLS') => {
-    setMobileMenu(prev => prev === menu ? 'NONE' : menu);
-  };
-
   return (
     <div className="flex flex-col md:flex-row h-screen bg-[#1a1410] text-[#f4e4bc] overflow-hidden font-serif">
       {/* Sidebar */}
       <aside className={`fixed inset-y-0 left-0 w-80 bg-[#2c1810] border-r border-[#3e2418] flex flex-col shadow-2xl z-[100] transition-transform duration-300 md:relative md:translate-x-0 ${mobileMenu === 'EMPIRES' ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}>
-        <div className="p-6 pb-2">
-          <div className="flex justify-between items-center mb-4">
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl md:text-2xl font-black text-[#e9c46a] tracking-tighter uppercase font-fantasy">CHIBIKERO</h1>
-              <a href="https://github.com" target="_blank" rel="noopener noreferrer" className="text-[#e9c46a] opacity-50 hover:opacity-100 transition-opacity">
-                <i className="fab fa-github text-lg"></i>
-              </a>
-            </div>
+        <div className="p-6 border-b border-white/5">
+          <div className="flex justify-between items-center">
+            <h1 className="text-2xl font-black text-[#e9c46a] tracking-tighter uppercase font-fantasy">CHIBIKERO</h1>
             <button className="md:hidden text-2xl text-[#e9c46a]" onClick={() => setMobileMenu('NONE')}>&times;</button>
-          </div>
-          
-          <div className="space-y-4 bg-black/30 p-4 rounded border border-white/5 mb-4 hidden md:block">
-             <label className="block text-[10px] text-[#e9c46a] font-bold uppercase tracking-widest">歴史の進行速度</label>
-             <div className="flex gap-1 bg-black/20 p-1 rounded">
-               {[{ label: '標準', val: 100 }, { label: '高速', val: 20 }, { label: '神速', val: 1 }].map(s => (
-                 <button key={s.label} onClick={() => setWorld(p => ({ ...p, simulationSpeed: s.val }))} className={`flex-1 py-1 text-[10px] font-bold transition-all rounded ${world.simulationSpeed === s.val ? 'bg-[#e9c46a] text-[#2c1810]' : 'hover:bg-white/5 text-gray-400'}`}>{s.label}</button>
-               ))}
-             </div>
-          </div>
-
-          <div className="space-y-2 mb-4 hidden md:block">
-            <label className="block text-[10px] text-gray-500 font-bold uppercase">神の権能</label>
-            <div className="grid grid-cols-2 gap-2">
-              <ToolBtn active={activeTool === 'INSPECT'} onClick={() => setActiveTool('INSPECT')} label="観察" icon="fa-eye" />
-              <ToolBtn active={activeTool === 'SPAWN_EMPIRE'} onClick={() => setActiveTool('SPAWN_EMPIRE')} label="建国" icon="fa-flag" />
-            </div>
           </div>
         </div>
 
-        <div className="flex-1 flex flex-col px-6 min-h-0">
-          <label className="block text-[10px] text-[#e9c46a] font-bold uppercase tracking-widest mb-2 shrink-0">世界の諸勢力</label>
-          <div className="flex-1 overflow-y-auto space-y-2 pb-4 custom-scrollbar">
-            {rankedEmpires.map((emp, i) => (
-              <div key={emp.id} className={`p-3 bg-black/40 border-l-4 transition-all ${emp.isAlive ? 'hover:bg-black/60' : 'opacity-20 grayscale'}`} style={{ borderLeftColor: emp.color }}>
-                <div className="flex justify-between items-center mb-1">
-                  <span className="text-xs font-bold truncate pr-2 flex items-center">
-                    {i === 0 && emp.isAlive && <i className="fas fa-crown text-[#e9c46a] mr-1"></i>}
-                    {emp.name}
-                  </span>
-                  <span className="text-[10px] font-mono text-[#e9c46a] shrink-0 font-bold">{Math.floor(emp.power)}</span>
-                </div>
-                <div className="flex justify-between items-center text-[8px] opacity-60">
-                  <span>外交: {Math.floor(emp.diplomacy)}</span>
-                  {emp.alliedIds.length > 0 && <span className="text-cyan-400 font-bold">同盟中</span>}
-                </div>
-              </div>
-            ))}
-          </div>
-          
-          {/* Sidebar Footer with Export/Github */}
-          <div className="py-4 border-t border-white/5 space-y-2 hidden md:block">
-            <button onClick={exportWorld} className="w-full text-left text-[10px] font-bold text-[#e9c46a]/60 hover:text-[#e9c46a] transition-colors flex items-center gap-2">
-              <i className="fas fa-download"></i> 世界データをエクスポート
+        {/* Desktop Tools */}
+        <div className="px-6 py-4 space-y-4 border-b border-white/5 bg-black/20">
+          <label className="text-[10px] text-[#e9c46a] font-bold uppercase tracking-widest block">神の権能</label>
+          <div className="grid grid-cols-2 gap-2">
+            <button 
+              onClick={() => setActiveTool('INSPECT')}
+              className={`py-2 px-3 rounded flex flex-col items-center gap-1 border transition-all ${activeTool === 'INSPECT' ? 'bg-[#e9c46a] text-[#2c1810] border-[#e9c46a] shadow-[0_0_15px_rgba(233,196,106,0.3)]' : 'bg-[#3e2418] border-white/10 hover:bg-[#4e3428]'}`}
+            >
+              <i className="fas fa-search text-xs"></i>
+              <span className="text-[10px] font-bold">地名調査</span>
             </button>
-            <div className="text-[8px] text-gray-600 uppercase tracking-tighter">
-              Genesis v1.2.4 • Connected to GEMINI
-            </div>
+            <button 
+              onClick={() => setActiveTool('SPAWN_EMPIRE')}
+              className={`py-2 px-3 rounded flex flex-col items-center gap-1 border transition-all ${activeTool === 'SPAWN_EMPIRE' ? 'bg-[#e9c46a] text-[#2c1810] border-[#e9c46a] shadow-[0_0_15px_rgba(233,196,106,0.3)]' : 'bg-[#3e2418] border-white/10 hover:bg-[#4e3428]'}`}
+            >
+              <i className="fas fa-crown text-xs"></i>
+              <span className="text-[10px] font-bold">国家建国</span>
+            </button>
           </div>
+          <p className="text-[9px] text-[#e9c46a]/60 text-center italic">
+            {activeTool === 'SPAWN_EMPIRE' ? "地図の空いている場所をクリックして建国" : "地図をクリックして土地の伝説を調査"}
+          </p>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-6 py-4 space-y-2 custom-scrollbar">
+          <label className="text-[10px] text-[#e9c46a] font-bold uppercase tracking-widest mb-2 block">勢力分布</label>
+          {rankedEmpires.map((emp, i) => (
+            <div key={emp.id} className={`p-3 bg-black/40 border-l-4 transition-all ${emp.isAlive ? 'hover:bg-black/60' : 'opacity-20 grayscale'}`} style={{ borderLeftColor: emp.color }}>
+              <div className="flex justify-between items-center mb-1">
+                <span className="text-xs font-bold truncate pr-2 flex items-center">
+                  {i === 0 && emp.isAlive && <i className="fas fa-crown text-[#e9c46a] mr-1"></i>}
+                  {emp.name}
+                </span>
+                <span className="text-[10px] font-mono text-[#e9c46a] font-bold">{Math.floor(emp.power)}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="p-6 border-t border-white/5 space-y-4">
+           <button onClick={shareToGitHub} className="w-full flex items-center justify-center gap-2 bg-[#24292e] hover:bg-[#2f363d] text-white text-[10px] font-bold py-3 rounded transition-colors uppercase tracking-widest">
+             <i className="fab fa-github"></i> GitHubに世界を記録
+           </button>
+           {copyStatus && <p className="text-[10px] text-green-400 text-center animate-pulse">{copyStatus}</p>}
         </div>
       </aside>
 
       {/* Main Content */}
       <main className="flex-1 flex flex-col relative min-w-0">
-        <header className="flex justify-between items-center p-4 md:p-8 bg-[#2c1810]/50 backdrop-blur-sm z-10">
-          <div className="flex flex-col">
-             <div className="flex items-baseline gap-2 md:gap-4">
-               <span className="text-3xl md:text-5xl font-black text-white drop-shadow-lg font-fantasy">{world.year} <span className="text-base md:text-xl">年</span></span>
-             </div>
-             {world.worldInfo && <p className="text-[10px] md:text-xs text-[#e9c46a]/60 italic truncate max-w-[150px] md:max-w-none">「{world.worldInfo.worldName}」</p>}
+        <header className="flex justify-between items-center p-4 md:p-8 bg-black/20 backdrop-blur-sm z-10">
+          <div>
+            <h2 className="text-3xl md:text-5xl font-black text-white font-fantasy">{world.year}年</h2>
+            <p className="text-[10px] md:text-xs text-[#e9c46a]/60 italic">「{world.worldInfo?.worldName || 'Loading...'}」</p>
           </div>
-          
-          <div className="flex gap-2">
-            <button onClick={initWorld} title="再創造" className="p-2 md:px-4 md:py-2 bg-[#3e2418] rounded border border-white/10 text-xs hover:bg-[#4e3428]"><i className="fas fa-redo md:hidden"></i><span className="hidden md:inline">世界を再創造</span></button>
-            <button onClick={() => setWorld(p => ({ ...p, isPaused: !p.isPaused }))} disabled={isGameOver} className={`px-4 py-2 md:px-8 md:py-3 font-bold rounded shadow-xl transition-all flex items-center gap-2 border-2 text-xs ${world.isPaused ? 'bg-[#e9c46a] text-[#2c1810] border-[#e9c46a]' : 'bg-red-900/80 text-white border-red-500 animate-pulse'}`}>
-              <i className={`fas ${world.isPaused ? 'fa-play' : 'fa-pause'}`}></i>
-              <span className="hidden md:inline">{world.isPaused ? '刻を進める' : '静止'}</span>
+          <div className="flex items-center gap-2 md:gap-4">
+            <div className="flex items-center gap-1 bg-[#2c1810] p-1 rounded-full border border-white/10 shadow-inner">
+              <button 
+                onClick={toggleSpeed} 
+                className="px-3 py-1.5 bg-[#e9c46a] text-[#2c1810] text-[10px] font-black rounded-full hover:brightness-110 transition-all flex items-center gap-1"
+              >
+                <i className="fas fa-forward"></i>
+                {SPEED_OPTIONS[currentSpeedIdx].label}
+              </button>
+            </div>
+            
+            <button onClick={initWorld} className="p-2 md:px-4 md:py-2 bg-[#3e2418] rounded border border-white/10 text-xs hover:bg-[#4e3428]"><i className="fas fa-redo"></i></button>
+            
+            <button onClick={() => setWorld(p => ({ ...p, isPaused: !p.isPaused }))} className={`px-4 py-2 font-bold rounded border-2 text-xs transition-all shadow-lg ${world.isPaused ? 'bg-[#e9c46a] text-[#2c1810] border-[#e9c46a]' : 'bg-red-900/80 text-white border-red-500 animate-pulse'}`}>
+              {world.isPaused ? '運命を進める' : '時間を止める'}
             </button>
           </div>
         </header>
 
-        {/* Map Area */}
         <div className="flex-1 flex items-center justify-center relative p-2 md:p-4 overflow-hidden touch-none">
           {isGenerating ? (
-            <div className="text-center animate-pulse">
-              <div className="w-12 h-12 border-4 border-[#e9c46a] border-t-transparent rounded-full animate-spin mx-auto mb-4" />
-              <p className="text-xs font-bold text-[#e9c46a]">世界を編集中...</p>
-            </div>
+            <div className="text-center animate-pulse text-[#e9c46a]"><i className="fas fa-spinner fa-spin text-3xl mb-4"></i><p className="text-xs font-bold">世界を創造中...</p></div>
           ) : (
-            <div className="w-full h-full max-w-full max-h-full flex items-center justify-center">
-               <MapCanvas points={world.points} empires={world.empires} activeBattles={activeBattles} onPointClick={async (x, y) => {
-                if (isGameOver) return;
-                const point = world.points[y][x];
-                if (activeTool === 'INSPECT') {
-                  setSelectedPoint(point);
-                  setPointLore(await generateLocationLore(point.biome, world.worldInfo?.worldName || "世界"));
-                } else if (activeTool === 'SPAWN_EMPIRE' && !point.empireId) setNamingCoords({ x, y });
-              }} />
-            </div>
-          )}
-
-          {/* Overlays */}
-          {isGameOver && (
-            <div className="absolute inset-0 bg-black/80 backdrop-blur-xl z-[150] flex items-center justify-center p-4">
-               <div className="parchment-bg text-[#2c1810] p-6 md:p-12 border-4 md:border-8 border-[#3e2418] shadow-2xl max-w-lg w-full text-center">
-                  <h2 className="text-3xl md:text-5xl font-black mb-4 font-fantasy uppercase">歴史の終焉</h2>
-                  <p className="text-sm md:text-xl italic mb-8 font-serif">
-                    {world.empires.find(e => e.isAlive)?.name}が覇を唱え、全ての争いは収束した。
-                  </p>
-                  <button onClick={initWorld} className="w-full bg-[#3e2418] text-[#f4e4bc] py-3 md:py-4 font-bold">新たな世界へ</button>
-               </div>
-            </div>
+            <MapCanvas points={world.points} empires={world.empires} activeBattles={activeBattles} onPointClick={async (x, y) => {
+              if (isGameOver) return;
+              const point = world.points[y][x];
+              if (activeTool === 'INSPECT') {
+                setSelectedPoint(point);
+                setPointLore(await generateLocationLore(point.biome, world.worldInfo?.worldName || "世界"));
+              } else if (activeTool === 'SPAWN_EMPIRE' && !point.empireId) {
+                setNamingCoords({ x, y });
+              }
+            }} />
           )}
 
           {namingCoords && (
-            <div className="absolute inset-x-0 bottom-0 md:inset-0 bg-black/50 md:bg-black/70 backdrop-blur-md z-[110] flex items-end md:items-center justify-center">
-              <div className="parchment-bg text-[#2c1810] p-6 md:p-10 border-t-4 md:border-4 border-[#3e2418] shadow-2xl max-w-md w-full rounded-t-2xl md:rounded-none">
-                <h2 className="text-xl md:text-2xl font-black mb-4 font-fantasy">建国の儀</h2>
-                <input autoFocus type="text" placeholder="国家名を入力..." value={empireInputName} onChange={(e) => setEmpireInputName(e.target.value)} className="w-full bg-white/60 border-2 border-[#3e2418] p-3 md:p-4 mb-6 focus:outline-none focus:bg-white font-bold" />
-                <div className="flex gap-3">
-                  <button onClick={() => spawnEmpire(namingCoords.x, namingCoords.y, empireInputName)} className="flex-1 bg-[#3e2418] text-[#f4e4bc] py-3 font-bold">建国</button>
-                  <button onClick={() => setNamingCoords(null)} className="flex-1 border-2 border-[#3e2418] py-3 font-bold">断念</button>
+            <div className="absolute inset-0 bg-black/70 backdrop-blur-md z-[110] flex items-center justify-center p-4">
+              <div className="parchment-bg p-8 border-4 border-[#3e2418] max-w-sm w-full shadow-2xl">
+                <h3 className="text-xl font-black text-[#2c1810] mb-4 font-fantasy">建国の聖典</h3>
+                <input autoFocus type="text" placeholder="国家の御名..." value={empireInputName} onChange={(e) => setEmpireInputName(e.target.value)} className="w-full bg-transparent border-b-2 border-[#3e2418] p-2 mb-6 focus:outline-none text-[#2c1810] font-bold" />
+                <div className="flex gap-2">
+                  <button onClick={() => spawnEmpire(namingCoords.x, namingCoords.y, empireInputName)} className="flex-1 bg-[#3e2418] text-[#f4e4bc] py-2 font-bold">建国</button>
+                  <button onClick={() => setNamingCoords(null)} className="flex-1 border-2 border-[#3e2418] text-[#2c1810] py-2 font-bold">中断</button>
                 </div>
               </div>
             </div>
           )}
 
           {selectedPoint && (
-            <div className="absolute bottom-4 inset-x-4 md:left-1/2 md:-translate-x-1/2 parchment-bg text-[#2c1810] p-4 md:p-8 md:w-[28rem] shadow-2xl border-2 md:border-4 border-[#3e2418] z-[120] rounded-lg">
-               <button onClick={() => setSelectedPoint(null)} className="absolute top-1 right-3 text-xl">&times;</button>
-               <h3 className="text-base md:text-xl font-black border-b border-[#2c1810]/30 mb-1 uppercase font-fantasy">{selectedPoint.biome}</h3>
-               <p className="text-xs md:text-base italic font-serif leading-relaxed">「{pointLore}」</p>
+            <div className="absolute bottom-4 inset-x-4 md:left-1/2 md:-translate-x-1/2 parchment-bg p-4 md:p-6 md:w-96 shadow-2xl border-2 border-[#3e2418] z-[120] text-[#2c1810]">
+               <button onClick={() => setSelectedPoint(null)} className="absolute top-1 right-2 text-xl">&times;</button>
+               <h4 className="text-sm font-black border-b border-[#3e2418]/20 mb-2 font-fantasy uppercase tracking-widest">{selectedPoint.biome}</h4>
+               <p className="text-xs italic leading-relaxed">「{pointLore}」</p>
             </div>
           )}
         </div>
 
-        {/* Mobile Navigation Bar */}
-        <nav className="md:hidden flex h-16 bg-[#2c1810] border-t border-[#3e2418] z-[90]">
-          <NavBtn active={mobileMenu === 'EMPIRES'} onClick={() => toggleMobileMenu('EMPIRES')} icon="fa-crown" label="勢力" />
-          <NavBtn active={mobileMenu === 'TOOLS'} onClick={() => toggleMobileMenu('TOOLS')} icon="fa-magic" label="権能" />
-          <NavBtn active={mobileMenu === 'HISTORY'} onClick={() => toggleMobileMenu('HISTORY')} icon="fa-scroll" label="記録" />
-          <NavBtn active={false} onClick={() => window.open('https://github.com', '_blank')} icon="fa-brands fa-github" label="GitHub" />
+        {/* Mobile Nav */}
+        <nav className="md:hidden h-16 bg-[#2c1810] border-t border-[#3e2418] flex items-center z-[90]">
+          <button onClick={() => setMobileMenu('EMPIRES')} className={`flex-1 text-[10px] font-bold flex flex-col items-center gap-1 ${mobileMenu === 'EMPIRES' ? 'text-[#e9c46a]' : 'text-gray-500'}`}><i className="fas fa-crown"></i>勢力</button>
+          <button onClick={() => { setActiveTool(t => t === 'INSPECT' ? 'SPAWN_EMPIRE' : 'INSPECT'); setMobileMenu('NONE'); }} className={`flex-1 text-[10px] font-bold flex flex-col items-center gap-1 ${activeTool === 'SPAWN_EMPIRE' ? 'text-[#e9c46a]' : 'text-gray-500'}`}><i className="fas fa-magic"></i>建国/調査</button>
+          <button onClick={() => setMobileMenu('HISTORY')} className={`flex-1 text-[10px] font-bold flex flex-col items-center gap-1 ${mobileMenu === 'HISTORY' ? 'text-[#e9c46a]' : 'text-gray-500'}`}><i className="fas fa-scroll"></i>歴史</button>
+          <button onClick={shareToGitHub} className="flex-1 text-[10px] font-bold text-gray-500 flex flex-col items-center gap-1"><i className="fab fa-github"></i>GitHub</button>
         </nav>
-
-        {/* Mobile Tools Quick Menu */}
-        {mobileMenu === 'TOOLS' && (
-          <div className="md:hidden absolute bottom-16 inset-x-0 bg-[#2c1810]/95 backdrop-blur-md p-4 border-t border-[#3e2418] z-[80] grid grid-cols-2 gap-4">
-             <ToolBtn active={activeTool === 'INSPECT'} onClick={() => {setActiveTool('INSPECT'); setMobileMenu('NONE');}} label="観察" icon="fa-eye" />
-             <ToolBtn active={activeTool === 'SPAWN_EMPIRE'} onClick={() => {setActiveTool('SPAWN_EMPIRE'); setMobileMenu('NONE');}} label="建国" icon="fa-flag" />
-             <button onClick={exportWorld} className="col-span-2 py-2 text-[10px] font-bold text-[#e9c46a] border border-[#e9c46a]/20 rounded"><i className="fas fa-download mr-2"></i>世界をエクスポート</button>
-             <div className="col-span-2 flex gap-1 bg-black/40 p-1 rounded">
-               {[{ label: '標準', val: 100 }, { label: '高速', val: 20 }, { label: '神速', val: 1 }].map(s => (
-                 <button key={s.label} onClick={() => setWorld(p => ({ ...p, simulationSpeed: s.val }))} className={`flex-1 py-2 text-[10px] font-bold rounded ${world.simulationSpeed === s.val ? 'bg-[#e9c46a] text-[#2c1810]' : 'text-gray-400'}`}>{s.label}</button>
-               ))}
-             </div>
-          </div>
-        )}
       </main>
 
-      {/* History Sidebar */}
-      <aside className={`fixed inset-y-0 right-0 w-80 bg-[#2c1810] border-l border-[#3e2418] p-6 flex flex-col z-[100] transition-transform duration-300 md:relative md:translate-x-0 ${mobileMenu === 'HISTORY' ? 'translate-x-0' : 'translate-x-full md:translate-x-0'}`}>
-        <div className="flex justify-between items-center mb-6 pb-2 border-b border-white/5">
-          <h3 className="text-[10px] font-bold text-[#e9c46a] uppercase tracking-widest flex items-center gap-2">
-            <i className="fas fa-scroll"></i> <span>興亡録</span>
-          </h3>
+      {/* History Drawer */}
+      <aside className={`fixed inset-y-0 right-0 w-80 bg-[#2c1810] border-l border-[#3e2418] flex flex-col z-[100] transition-transform duration-300 md:relative md:translate-x-0 ${mobileMenu === 'HISTORY' ? 'translate-x-0' : 'translate-x-full md:translate-x-0'}`}>
+        <div className="p-6 border-b border-white/5 flex justify-between items-center">
+          <h3 className="text-[10px] font-bold text-[#e9c46a] uppercase tracking-widest">歴史の興亡録</h3>
           <button className="md:hidden text-2xl text-[#e9c46a]" onClick={() => setMobileMenu('NONE')}>&times;</button>
         </div>
-        <div className="flex-1 overflow-y-auto space-y-4 text-[11px] pb-10 custom-scrollbar">
+        <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4 text-[11px] custom-scrollbar">
           {world.history.map((h, i) => (
-            <div key={i} className={`flex gap-3 pb-2 border-b border-white/5 ${i === 0 ? 'bg-white/5 p-1 rounded' : ''}`}>
-              <span className="text-[#e9c46a] font-mono font-bold shrink-0">{h.year}</span>
-              <p className="text-gray-400 leading-relaxed">{h.event}</p>
+            <div key={i} className="flex gap-3 pb-2 border-b border-white/5">
+              <span className="text-[#e9c46a] font-mono font-bold">{h.year}</span>
+              <p className="text-gray-400 leading-snug">{h.event}</p>
             </div>
           ))}
         </div>
       </aside>
 
-      {/* Mobile Menu Backdrop */}
-      {mobileMenu !== 'NONE' && (
-        <div className="md:hidden fixed inset-0 bg-black/60 z-[95]" onClick={() => setMobileMenu('NONE')} />
-      )}
+      {mobileMenu !== 'NONE' && <div className="md:hidden fixed inset-0 bg-black/60 z-[95]" onClick={() => setMobileMenu('NONE')} />}
 
       <style>{`
         .parchment-bg { background-color: #f4e4bc; background-image: url("https://www.transparenttextures.com/patterns/papyros.png"); }
         .custom-scrollbar::-webkit-scrollbar { width: 4px; }
         .custom-scrollbar::-webkit-scrollbar-thumb { background: #3e2418; border-radius: 2px; }
-        @media (max-width: 768px) {
-          body { overflow: hidden; position: fixed; width: 100%; height: 100%; }
-        }
       `}</style>
     </div>
   );
 };
-
-const ToolBtn = ({ active, onClick, label, icon }: any) => (
-  <button onClick={onClick} className={`p-3 md:p-4 rounded border text-[10px] font-bold uppercase flex flex-col items-center gap-2 transition-all ${active ? 'bg-[#e9c46a] text-[#2c1810] border-[#e9c46a]' : 'border-[#3e2418] text-[#f4e4bc] opacity-60'}`}>
-    <i className={`fas ${icon} text-base md:text-lg`}></i>{label}
-  </button>
-);
-
-const NavBtn = ({ active, onClick, icon, label }: any) => (
-  <button onClick={onClick} className={`flex-1 flex flex-col items-center justify-center gap-1 transition-colors ${active ? 'text-[#e9c46a]' : 'text-gray-500'}`}>
-    <i className={`fas ${icon} text-lg`}></i>
-    <span className="text-[10px] font-bold uppercase">{label}</span>
-  </button>
-);
 
 export default App;

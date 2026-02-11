@@ -1,9 +1,20 @@
 
 import { GoogleGenAI, Type } from "@google/genai";
 
-const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+// APIキーの存在チェックと初期化の保護
+const apiKey = process.env.API_KEY || "";
+const ai = apiKey ? new GoogleGenAI({ apiKey }) : null;
 
 export const generateWorldLore = async (stats: string): Promise<any> => {
+  if (!ai) {
+    return {
+      worldName: "静かなる大地",
+      currentEraName: "孤立の紀",
+      historySummary: "AIへの接続が確立されていないため、神の託宣を聞くことはできません。",
+      majorCities: [{ name: "オフライン村", description: "静かに時が流れる場所。" }]
+    };
+  }
+
   try {
     const response = await ai.models.generateContent({
       model: 'gemini-3-flash-preview',
@@ -32,9 +43,9 @@ export const generateWorldLore = async (stats: string): Promise<any> => {
         }
       }
     });
-    // Use .text property as per guidelines
     return JSON.parse(response.text || "{}");
   } catch (e) {
+    console.error("Gemini Error:", e);
     return {
       worldName: "エテルナ",
       currentEraName: "失われた光の紀",
@@ -45,6 +56,8 @@ export const generateWorldLore = async (stats: string): Promise<any> => {
 };
 
 export const generateLocationLore = async (biome: string, worldName: string) => {
+  if (!ai) return "ここには古の風だけが吹いている（API未接続）。";
+  
   try {
     const response = await ai.models.generateContent({
       model: 'gemini-3-flash-preview',
@@ -57,6 +70,8 @@ export const generateLocationLore = async (biome: string, worldName: string) => 
 };
 
 export const interpretGodWill = async (prompt: string, context: string) => {
+  if (!ai) return { type: 'MESSAGE', params: {}, message: "声は届かなかった。" };
+
   try {
     const response = await ai.models.generateContent({
       model: 'gemini-3-flash-preview',
@@ -95,6 +110,7 @@ JSON形式でアクションを返してください。`,
 };
 
 export const generateEmpireDetails = async (name: string) => {
+  if (!ai) return "未知の国。";
   try {
     const response = await ai.models.generateContent({
       model: 'gemini-3-flash-preview',

@@ -10,9 +10,7 @@ export enum Biome {
   DESERT = 'DESERT'
 }
 
-export type TerrainType = 'OCEAN' | 'PLAIN' | 'FOREST' | 'MOUNTAIN';
-
-export type ToolType = 'BRUSH_PLAIN' | 'BRUSH_FOREST' | 'BRUSH_MOUNTAIN' | 'BRUSH_OCEAN' | 'SPAWN_EMPIRE' | 'ERASER' | 'INSPECT';
+export type ToolType = 'SPAWN_EMPIRE' | 'INSPECT';
 
 export interface MapPoint {
   x: number;
@@ -53,15 +51,6 @@ export interface WorldHistory {
   event: string;
 }
 
-// Fix: Added missing CorridorScene interface to resolve import errors in components/VisualScene.tsx and components/GameHUD.tsx
-export interface CorridorScene {
-  id: string;
-  description: string;
-  imageUrl: string;
-  visualEffect?: 'flicker' | 'blur' | 'distort' | 'red-tint' | 'upside-down';
-  ambientSound: string;
-}
-
 export interface WorldState {
   points: MapPoint[][];
   empires: Empire[];
@@ -72,15 +61,25 @@ export interface WorldState {
   worldInfo: WorldInfo | null;
 }
 
-export interface AIAction {
-  type: 'CHANGE_TERRAIN' | 'SPAWN_EMPIRE' | 'DESTROY_EMPIRE' | 'MESSAGE';
-  params: any;
-  message: string;
-}
-
+// Added to resolve errors in VisualScene.tsx and GameHUD.tsx
+/**
+ * Represents the current status of the game loop.
+ */
 export enum GameStatus {
   PLAYING = 'PLAYING',
   SUCCESS = 'SUCCESS',
   FAIL = 'FAIL',
   WIN = 'WIN'
+}
+
+// Added to resolve errors in VisualScene.tsx and GameHUD.tsx
+/**
+ * Represents a scene in the corridor environment with its visual and auditory attributes.
+ */
+export interface CorridorScene {
+  id: string;
+  description: string;
+  ambientSound: string;
+  imageUrl: string;
+  visualEffect?: 'flicker' | 'blur' | 'distort' | 'red-tint' | 'upside-down' | 'none';
 }
